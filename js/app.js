@@ -62,6 +62,7 @@ function switchTab(name) {
   $$('.tab').forEach((t) => t.classList.toggle('active', t.id === 'tab-' + name));
   $$('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   window.scrollTo(0, 0);
+  renderMinimap();
   if (name === 'list') { renderList(); setTimeout(initMap, 30); }
   if (name === 'export') renderExport();
   if (name === 'guide') renderGuide();
@@ -111,6 +112,7 @@ function onPos(pos) {
   if (state.measuring) state.measuring.samples.push(f);
   renderGps();
   updateMeMarker();
+  updateMini();
 }
 function onGeoErr(err) {
   state.geoError = err.code === 1 ? 'denied' : err.code === 3 ? 'timeout' : 'unavailable';
@@ -377,6 +379,107 @@ function updateMeMarker() {
   meMarker.setLatLng(ll);
   if (!state.map.hasLayer(meMarker)) meMarker.addTo(state.map);
 }
+
+// ---- 등록 탭 미니 지도 (좌측 하단 팝업) ----
+const MM_SIZES = [110, 160, 220, 290]; // 한 변(px)
+const mm = { pref: LS.get('wp.minimap', { open: true, size: 1 }), map: null, layer: null, me: null, acc: null, follow: true, userMovedAt: 0 };
+function mmSave() { LS.set('wp.minimap', mm.pref); }
+function mmSidePx() {
+  const want = MM_SIZES[mm.pref.size] ?? MM_SIZES[1];
+  return Math.round(Math.min(want, window.innerHeight * 0.55, window.innerWidth * 0.6));
+}
+function renderMinimap() {
+  const onReg = $('#tab-register').classList.contains('active');
+  const panel = $('#minimap'), fab = $('#mmFab');
+  const show = onReg && mm.pref.open;
+  panel.classList.toggle('hidden', !show);
+  fab.classList.toggle('hidden', !(onReg && !mm.pref.open));
+  const side = mmSidePx();
+  // 미니 지도에 가려지는 부분까지 스크롤할 수 있도록 여백 확보
+  document.documentElement.style.setProperty('--mm-pad', show ? side + 16 + 'px' : onReg ? '60px' : '0px');
+  if (!show) return;
+  panel.style.width = panel.style.height = side + 'px';
+  $('#mmSmaller').disabled = mm.pref.size <= 0;
+  $('#mmBigger').disabled = mm.pref.size >= MM_SIZES.length - 1 || side < (MM_SIZES[mm.pref.size] ?? 0);
+  $('#mmCenter').classList.toggle('on', mm.follow);
+  initMini();
+  if (mm.map) { mm.map.invalidateSize(); drawMini(); }
+}
+function initMini() {
+  if (mm.map || !window.L) return;
+  const el = $('#miniMap');
+  el.innerHTML = '';
+  mm.map = L.map(el, { zoomControl: false, attributionControl: true, doubleClickZoom: true });
+  mm.map.attributionControl.setPrefix(false);
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: '© Esri' }).addTo(mm.map);
+  mm.layer = L.layerGroup().addTo(mm.map);
+  const c = state.fix || M().points[M().points.length - 1] || { lat: 36.5, lng: 127.8 };
+  mm.map.setView([c.lat, c.lng], state.fix || M().points.length ? 17 : 7);
+  // 사용자가 직접 움직이면 잠시 따라가기 중지 (20초 뒤 또는 ◎로 복귀)
+  const userMove = (e) => { if (e.originalEvent || e.type === 'dragstart') { mm.follow = false; mm.userMovedAt = Date.now(); $('#mmCenter').classList.remove('on'); } };
+  mm.map.on('dragstart', userMove);
+  mm.map.on('zoomstart', userMove);
+}
+function drawMini() {
+  if (!mm.map) return;
+  const m = M(), pts = m.points;
+  mm.layer.clearLayers();
+  if (pts.length > 1) L.polyline(pts.map((p) => [p.lat, p.lng]), { color: '#facc15', weight: 3, opacity: .95 }).addTo(mm.layer);
+  pts.forEach((p, i) => {
+    L.marker([p.lat, p.lng], {
+      interactive: false,
+      icon: L.divIcon({ className: '', html: `<div class="mini-wp ${i === pts.length - 1 ? 'last' : ''}">${i + 1}</div>`, iconSize: [18, 18], iconAnchor: [9, 9] }),
+    }).addTo(mm.layer);
+  });
+  if (m.takeoff) L.circleMarker([m.takeoff.lat, m.takeoff.lng], { radius: 6, color: '#fff', weight: 2, fillColor: '#16a34a', fillOpacity: 1, interactive: false }).addTo(mm.layer);
+  updateMini();
+}
+function updateMini() {
+  if (!mm.map || $('#minimap').classList.contains('hidden')) return;
+  const f = state.fix, pts = M().points, last = pts[pts.length - 1];
+  if (f) {
+    const ll = [f.lat, f.lng];
+    if (!mm.me) {
+      mm.acc = L.circle(ll, { radius: f.acc, color: '#38bdf8', weight: 1, fillColor: '#38bdf8', fillOpacity: .15, interactive: false }).addTo(mm.map);
+      mm.me = L.marker(ll, { interactive: false, zIndexOffset: 1000, icon: L.divIcon({ className: '', html: '<div class="me-marker"></div>', iconSize: [16, 16], iconAnchor: [8, 8] }) }).addTo(mm.map);
+    }
+    mm.me.setLatLng(ll); mm.acc.setLatLng(ll).setRadius(Math.min(f.acc, 200));
+    if (!mm.follow && Date.now() - mm.userMovedAt > 20000) { mm.follow = true; $('#mmCenter').classList.add('on'); }
+    if (mm.follow) {
+      // 첫 위치를 받으면 현장 단위로 확대, 이후에는 확대 수준을 유지한 채 따라감
+      if (mm.map.getZoom() < 15) mm.map.setView(ll, 17, { animate: false });
+      else mm.map.panTo(ll, { animate: false });
+    }
+  }
+  const dPrev = f && last ? ` · 이전 ${fmtDist(distanceM(last, f))}` : '';
+  $('#mmInfo').textContent = `${pts.length ? `WP ${pts.length}개` : '등록 전'}${dPrev}`;
+}
+function mmResize(delta) {
+  mm.pref.size = Math.max(0, Math.min(MM_SIZES.length - 1, mm.pref.size + delta));
+  mmSave(); renderMinimap();
+  if (mm.follow && state.fix) mm.map?.panTo([state.fix.lat, state.fix.lng], { animate: false });
+}
+$('#mmSmaller').onclick = () => mmResize(-1);
+$('#mmBigger').onclick = () => mmResize(1);
+$('#mmCenter').onclick = () => {
+  mm.follow = true; $('#mmCenter').classList.add('on');
+  if (state.fix && mm.map) mm.map.setView([state.fix.lat, state.fix.lng], Math.max(mm.map.getZoom(), 17));
+};
+$('#mmClose').onclick = () => { mm.pref.open = false; mmSave(); renderMinimap(); };
+$('#mmFab').onclick = () => { mm.pref.open = true; mmSave(); renderMinimap(); };
+
+// 화면 회전·크기 변경 대응 (가로모드 전환 포함)
+function onLayoutChange() {
+  document.documentElement.style.setProperty('--topbar-h', $('.topbar').offsetHeight + 'px');
+  renderMinimap();
+  if (state.map) setTimeout(() => state.map.invalidateSize(), 60);
+}
+window.addEventListener('resize', onLayoutChange);
+// 가로모드에서 등록 버튼이 안내 문구 바로 아래에 고정되도록 안내 높이를 CSS 변수로 전달
+if ('ResizeObserver' in window) {
+  new ResizeObserver(([e]) => document.documentElement.style.setProperty('--hint-h', Math.round(e.target.offsetHeight) + 'px')).observe($('#hint'));
+}
+window.addEventListener('orientationchange', () => setTimeout(onLayoutChange, 200));
 
 // ---- 편집 시트 ----
 function openEdit(i) {
@@ -751,6 +854,7 @@ const COACH = [
   { sel: '#heightCard', title: '높이 입력', text: '이 지점에서 드론이 날 높이(m)입니다. 기준은 “이륙 지점”! 언덕 위처럼 지면이 높은 곳이면 그만큼 더해 주세요.' },
   { sel: '#actionCard', title: '동작과 짐벌', text: '도착했을 때 사진 촬영, 녹화 시작/종료, 대기 등을 정하고 카메라 각도(짐벌)를 맞춥니다. 나중에 목록에서 바꿀 수 있어요.' },
   { sel: '.register-wrap', title: '등록 버튼', text: '지점에 도착해 누르면 등록됩니다. “정밀 등록”은 5초 동안 제자리에서 평균을 내 더 정확해요. 실수하면 “마지막 지점 취소”.' },
+  { sel: '#minimap', optional: true, title: '미니 지도', text: '현재 위치(파란 점)와 등록한 지점을 작게 보여 줍니다. − / + 로 크기 조절, ◎ 는 내 위치로 돌아가기, × 로 닫기. 닫으면 🗺️ 버튼으로 다시 열 수 있어요.' },
   { sel: '.tabbar', title: '다음 단계', text: '목록: 지도에서 확인·수정 / 내보내기: DJI Fly용 KMZ 만들기 / 가이드: 조종기에 넣는 방법을 단계별로 안내합니다.' },
 ];
 let coachI = 0;
@@ -760,6 +864,7 @@ function showCoach(i) {
   if (!step) return endCoach();
   switchTabSilently('register');
   const el = $(step.sel);
+  if (step.optional && (!el || el.classList.contains('hidden'))) return showCoach(i + 1);
   if (getComputedStyle(el).position !== 'fixed') {
     const top = el.getBoundingClientRect().top + window.scrollY - $('.topbar').offsetHeight - 12;
     window.scrollTo(0, Math.max(0, top - 40));
@@ -781,6 +886,7 @@ function showCoach(i) {
 function switchTabSilently(name) {
   $$('.tab').forEach((t) => t.classList.toggle('active', t.id === 'tab-' + name));
   $$('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  renderMinimap();
 }
 function endCoach() { $('#coach').classList.add('hidden'); LS.set('wp.tutorialDone', true); window.scrollTo(0, 0); }
 $('#coachNext').onclick = () => showCoach(coachI + 1);
@@ -814,6 +920,7 @@ function renderAll() {
   $('#takeoffBtn').textContent = m.takeoff ? '🛫 이륙 지점 다시 기록' : '🛫 이륙 지점 기록';
   const c = $('#countBadge'); c.textContent = m.points.length; c.classList.toggle('hidden', !m.points.length);
   renderGps();
+  drawMini();
   if ($('#tab-list').classList.contains('active')) renderList();
   if ($('#tab-export').classList.contains('active')) renderExport();
   if ($('#tab-guide').classList.contains('active')) renderGuide();
@@ -821,6 +928,7 @@ function renderAll() {
 
 // ================= 시작 =================
 (async function init() {
+  onLayoutChange();
   loadMissionUI();
   await loadSavedTemplate();
   startGps();

@@ -200,6 +200,19 @@
     </section>
   </main>
 
+  <!-- 등록 탭 미니 지도 (좌측 하단) -->
+  <div id="minimap" class="minimap hidden" aria-label="미니 지도">
+    <div id="miniMap" class="mm-map"><div class="mm-fallback">지도 불러오는 중…</div></div>
+    <div class="mm-ctrl">
+      <button id="mmSmaller" aria-label="미니 지도 작게">−</button>
+      <button id="mmBigger" aria-label="미니 지도 크게">+</button>
+      <button id="mmCenter" aria-label="내 위치로">◎</button>
+      <button id="mmClose" aria-label="미니 지도 닫기">×</button>
+    </div>
+    <div id="mmInfo" class="mm-info"></div>
+  </div>
+  <button id="mmFab" class="mm-fab hidden" aria-label="미니 지도 열기">🗺️</button>
+
   <nav class="tabbar">
     <button data-tab="register" class="active"><span>📍</span>등록</button>
     <button data-tab="list"><span>🗺️</span>목록<em id="countBadge" class="count hidden">0</em></button>
