@@ -771,9 +771,10 @@ function soloSteps(dummy, fly) {
   return [
     {
       id: 'solo-setup', where: '최초 1회', title: '준비물 확인',
-      body: `<ul><li>조종기에 <b>Total Commander</b> 설치 (조종기에 플레이스토어가 없어 PC에서 adb로 한 번 설치)</li>
+      body: `<ul><li>조종기에 <b>Total Commander</b> 설치 — 더미 미션 KMZ를 <b>꺼내 오는 용도</b> (조종기에 플레이스토어가 없어 PC에서 adb로 한 번 설치)</li>
         <li>처음 <b>Android › data</b>를 열 때 나오는 시스템 화면에서 <b>“이 폴더 사용” → “허용”</b></li>
-        <li>조종기 브라우저로 이 앱 주소를 열어 두기</li></ul>`,
+        <li>조종기 브라우저로 이 앱 주소를 열어 두기</li>
+        <li>마지막 덮어쓰기는 <b>PC가 필요</b>합니다 (USB 케이블, 원클릭 스크립트 <b>tools\\upload-kmz.bat</b>)</li></ul>`,
     },
     {
       id: 'field', where: '조종기 · 현장', title: '현장에서 웨이포인트 등록',
@@ -787,7 +788,7 @@ function soloSteps(dummy, fly) {
       id: 'copy', where: '조종기 · Total Commander', title: '더미 파일을 Download로 복사',
       body: `<ol><li>Total Commander에서 이동:</li></ol>${WP}
         <ol start="2"><li>가장 최근 폴더(긴 영문·숫자 이름)를 열고 안의 <b>.kmz</b>를 길게 눌러 <b>복사</b></li>
-        <li>대상 폴더로 <b>내부 저장소 › Download</b>를 골라 붙여넣기</li></ol>
+        <li>대상 폴더로 <b>내부 저장소 › Download</b>를 골라 붙여넣기 (Download로 <b>꺼내 오는 것</b>은 문제없음)</li></ol>
         <div class="tip">💡 템플릿은 한 번 넣으면 앱이 기억합니다. 같은 더미 미션에 계속 덮어쓸 거라면 이 단계와 다음 단계는 처음 한 번만 하면 됩니다.</div>`,
     },
     {
@@ -803,11 +804,15 @@ function soloSteps(dummy, fly) {
       action: ['내보내기 탭으로', 'export'],
     },
     {
-      id: 'replace', where: '조종기 · Total Commander', title: '원래 폴더에 덮어쓰기',
-      body: `<ol><li><b>Download</b>의 새 .kmz를 길게 눌러 <b>복사</b></li>
-        <li>대상: 아래 경로의 <b>파일 이름과 같은 폴더</b></li></ol>${WP}
-        <ol start="3"><li><b>덮어쓰기</b> 선택 → 폴더 안에 .kmz가 하나뿐이고 이름이 같은지 확인</li></ol>
-        <div class="tip">⚠️ 다른 폴더(다른 미션)에 넣으면 목록에 안 나타나거나 엉뚱한 미션이 바뀝니다. Android/data 안의 다른 파일은 건드리지 마세요.</div>`,
+      id: 'replace', where: 'PC (USB 연결)', title: '미션 폴더에 덮어쓰기',
+      body: `<div class="tip" style="margin:0 0 8px">⛔ <b>Total Commander로 Android/data 안에 붙여넣지 마세요.</b> 조종기 안에서 복사하면 파일이 “만든 앱만 읽기” 권한으로 생겨 DJI Fly가 읽지 못하고 <b>웨이포인트 목록이 비어 보입니다.</b> (실기 확인)</div>
+        <b>방법 A — 원클릭 스크립트 (권장)</b>
+        <ol><li>조종기를 PC에 USB 연결 (USB 디버깅 켜짐)</li>
+        <li>PC에서 <b>tools\\upload-kmz.bat</b> 더블클릭 → Download의 가장 최근 KMZ를 같은 이름의 미션 폴더에 자동으로 넣고 읽기 권한까지 맞춤</li></ol>
+        <b>방법 B — 파일 탐색기로 끌어다 놓기</b>
+        <ol><li>USB 연결 → 조종기 알림에서 <b>파일 전송</b></li>
+        <li>PC 탐색기에서 <b>Download</b>의 새 .kmz를 아래 경로의 <b>같은 이름 폴더</b>로 복사 → 덮어쓰기</li></ol>${P('DJI RC PRO 2', '내부 공유 저장용량', 'Android', 'data', 'dji.go.v5', 'files', 'waypoint', '긴 이름 폴더')}
+        <ol start="3"><li>파일 이름 뒤에 “(1)”이 붙어 있으면 지워서 폴더 이름과 똑같이 맞추기</li></ol>`,
     },
     { ...fly, where: '조종기' },
   ];
