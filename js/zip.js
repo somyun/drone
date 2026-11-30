@@ -64,8 +64,8 @@ export async function readZip(buffer) {
   return files;
 }
 
-/** [{name, data(Uint8Array|string)}] → Blob(zip) */
-export async function writeZip(entries) {
+/** [{name, data(Uint8Array|string)}] → Blob(zip). 기본은 무압축(stored): DJI Fly에서 불러와진 KMZ와 같은 방식 */
+export async function writeZip(entries, { deflate = false } = {}) {
   const enc = new TextEncoder();
   const chunks = [];
   const central = [];
@@ -79,7 +79,7 @@ export async function writeZip(entries) {
     const nameBytes = enc.encode(e.name);
     const crc = crc32(data);
     let comp = data, method = 0;
-    if (canDeflate && data.length > 0 && !e.name.endsWith('/')) {
+    if (deflate && canDeflate && data.length > 0 && !e.name.endsWith('/')) {
       comp = await streamThrough(data, new CompressionStream('deflate-raw'));
       method = 8;
     }

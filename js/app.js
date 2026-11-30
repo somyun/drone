@@ -217,7 +217,7 @@ heightInput.onchange = () => setHeight(heightInput.value);
 function setAction(a) {
   M().settings.nextAction = a; save();
   $$('#actionChips button').forEach((b) => b.classList.toggle('on', b.dataset.a === a));
-  $('#hoverRow').classList.toggle('hidden', a !== 'hover');
+  $('#hoverRow').classList.toggle('hidden', a !== 'hover' && a !== 'hoverPhoto');
 }
 $$('#actionChips button').forEach((b) => (b.onclick = () => setAction(b.dataset.a)));
 $('#gimbalInput').oninput = (e) => { $('#gimbalVal').textContent = e.target.value + '°'; M().settings.nextGimbal = Number(e.target.value); save(); };
@@ -312,7 +312,7 @@ function renderList() {
   $('#stats').innerHTML = `<div><b>${pts.length}</b><small>웨이포인트</small></div><div><b>${fmtDist(st.dist)}</b><small>총 거리</small></div><div><b>${fmtDur(st.duration)}</b><small>예상 비행(${m.settings.speed}m/s)</small></div>`;
   $('#wpList').innerHTML = pts.map((p, i) => {
     const d = i ? fmtDist(distanceM(pts[i - 1], p)) : '시작';
-    const act = (p.action && p.action !== 'none' ? ' · ' + ACTIONS[p.action] + (p.action === 'hover' ? ` ${p.hoverSec}s` : '') : '') +
+    const act = (p.action && p.action !== 'none' ? ' · ' + ACTIONS[p.action] + (p.action === 'hover' || p.action === 'hoverPhoto' ? ` ${p.hoverSec}s` : '') : '') +
       (p.heading !== null && p.heading !== undefined ? ` · 기수 ${Math.round(p.heading)}°` : '');
     const g = p.gimbal ?? m.settings.defaultGimbal;
     return `<li><span class="wp-num">${i + 1}</span><div class="wp-body"><b>${p.height}m</b> <small class="muted">짐벌 ${g}°${act}</small>

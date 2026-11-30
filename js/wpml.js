@@ -6,10 +6,11 @@
 //
 // 실제 DJI Fly(Mavic 4 Pro, RC 2) 파일에서 확인한 형식:
 //   - 네임스페이스 http://www.uav.com/wpmz/1.0.2, droneEnumValue 68
-//   - 도착 동작은 actionGroup(id 1, reachPoint, parallel) 하나에 takePhoto + gimbalRotate + hover 를 함께 넣음
-//   - 구간 사이 짐벌 각도는 gimbalEvenlyRotate(id 2, i → i+1)로 다음 지점 각도까지 천천히 회전
-//   - 기수 방향은 waypointHeadingMode=smoothTransition + 지점별 각도
-//   - actionId는 파일 전체에서 1부터 차례로 증가
+//   - 도착 동작은 지점마다 actionGroup(reachPoint, parallel) 하나에 gimbalRotate → hover → takePhoto 순서
+//   - 기수 방향은 waypointHeadingMode=smoothTransition + 지점별 각도(소수 1자리), 좌표는 소수 9자리
+//   - actionGroupId와 actionId는 파일 전체에서 겹치지 않게 1부터 증가
+//     (그룹 ID를 지점마다 재사용하면 DJI Fly가 웨이포인트 목록을 표시하지 못함 — 2026-11-30 실기 확인)
+//   - KMZ(zip)는 압축하지 않고 저장(stored) — 실제로 불러와진 파일과 동일
 
 import { readZip, writeZip } from './zip.js';
 
@@ -20,10 +21,13 @@ export const DEFAULT_DRONE_ENUM = '68'; // RC 2 + Mavic 4 Pro로 만든 실제 �
 export const ACTIONS = {
   none: '동작 없음',
   photo: '사진 촬영',
+  hoverPhoto: '대기 후 사진',
   startRecord: '녹화 시작',
   stopRecord: '녹화 종료',
   hover: '호버링(대기)',
 };
+
+const isHover = (p) => p.action === 'hover' || p.action === 'hoverPhoto';
 
 // ---------- 거리/방위 ----------
 const toRad = (d) => (d * Math.PI) / 180;
@@ -52,7 +56,7 @@ export function missionStats(mission) {
   }
   const speed = Math.max(0.5, Number(mission.settings.speed) || 5);
   const stopPenalty = mission.settings.pathMode === 'curve' ? 0 : 3; // 지점마다 감속·정지 대략치
-  const hover = pts.reduce((s, p) => s + (p.action === 'hover' ? Number(p.hoverSec) || 0 : 0), 0);
+  const hover = pts.reduce((s, p) => s + (isHover(p) ? Number(p.hoverSec) || 0 : 0), 0);
   const duration = dist / speed + pts.length * stopPenalty + hover;
   const maxH = pts.reduce((m, p) => Math.max(m, Number(p.height) || 0), 0);
   return { dist, duration, maxH };
@@ -135,13 +139,10 @@ function gimbalRotateXml(id, pitch) {
     '<wpml:gimbalYawRotateEnable>0</wpml:gimbalYawRotateEnable><wpml:gimbalYawRotateAngle>0</wpml:gimbalYawRotateAngle>' +
     '<wpml:gimbalRotateTimeEnable>0</wpml:gimbalRotateTimeEnable><wpml:gimbalRotateTime>0</wpml:gimbalRotateTime>' + PAYLOAD);
 }
-function gimbalEvenlyXml(id, pitch) {
-  return actionXml(id, 'gimbalEvenlyRotate',
-    `<wpml:gimbalPitchRotateAngle>${fmt(pitch, 1)}</wpml:gimbalPitchRotateAngle><wpml:gimbalRollRotateAngle>0</wpml:gimbalRollRotateAngle>` + PAYLOAD);
-}
 function mainActionXml(id, p) {
   switch (p.action) {
-    case 'photo': return actionXml(id, 'takePhoto', PAYLOAD + '<wpml:useGlobalPayloadLensIndex>0</wpml:useGlobalPayloadLensIndex>');
+    case 'photo':
+    case 'hoverPhoto': return actionXml(id, 'takePhoto', PAYLOAD + '<wpml:useGlobalPayloadLensIndex>0</wpml:useGlobalPayloadLensIndex>');
     case 'startRecord': return actionXml(id, 'startRecord', PAYLOAD + '<wpml:useGlobalPayloadLensIndex>0</wpml:useGlobalPayloadLensIndex>');
     case 'stopRecord': return actionXml(id, 'stopRecord', PAYLOAD);
     default: return '';
@@ -174,11 +175,12 @@ function defaultPlacemarkXml() {
     '</Placemark>';
 }
 
-/** 지점별 기수 방향(진행 방향) */
+/** 지점별 기수 방향: 그 지점에 '도착할 때의 진행 방향'(이전→현재). 첫 지점은 첫 구간 방향.
+ *  DJI Fly에서 정상 동작한 파일과 같은 규칙 — 지점에 도착해 촬영할 때 진행 방향을 바라봄 */
 function headingFor(pts, i) {
   if (hasVal(pts[i].heading)) return Number(pts[i].heading);
   if (pts.length < 2) return 0;
-  return i < pts.length - 1 ? bearing(pts[i], pts[i + 1]) : bearing(pts[i - 1], pts[i]);
+  return i === 0 ? bearing(pts[0], pts[1]) : bearing(pts[i - 1], pts[i]);
 }
 
 /** 하나의 KML/WPML 문서에서 Placemark들을 미션 데이터로 교체 */
@@ -212,7 +214,14 @@ function rewriteDoc(doc, mission, opts) {
 
   const pts = mission.points;
   const pitchOf = (p) => (hasVal(p.gimbal) ? Number(p.gimbal) : hasVal(s.defaultGimbal) ? Number(s.defaultGimbal) : null);
-  let actionId = 1;
+  // ⚠️ actionGroupId·actionId는 파일 전체에서 겹치지 않게 1부터 증가시켜야 함.
+  //    (같은 그룹 ID를 지점마다 재사용했더니 DJI Fly가 웨이포인트 목록을 표시하지 못했음)
+  let actionId = 1, groupId = 1;
+
+  // 실제로 DJI Fly에서 불러와진 파일처럼 거리(m)·시간(s)을 정수로 기록
+  const st = missionStats(mission);
+  setAllW(doc, ns, 'distance', Math.round(st.dist));
+  setAllW(doc, ns, 'duration', Math.round(st.duration));
 
   pts.forEach((p, i) => {
     const pm = proto.cloneNode(true);
@@ -220,7 +229,7 @@ function rewriteDoc(doc, mission, opts) {
 
     // 좌표 (경도,위도)
     const coord = pm.getElementsByTagNameNS(KML_NS, 'coordinates')[0];
-    if (coord) coord.textContent = `${fmt(p.lng, 9)},${fmt(p.lat, 9)}`;
+    if (coord) coord.textContent = `${Number(p.lng).toFixed(9)},${Number(p.lat).toFixed(9)}`;
     setChildW(pm, ns, 'index', i);
     const h = Number(p.height) || 0;
     setChildW(pm, ns, 'executeHeight', h);
@@ -234,7 +243,7 @@ function rewriteDoc(doc, mission, opts) {
     const hp = childW(pm, ns, 'waypointHeadingParam');
     if (hp && s.headingMode !== 'keep') {
       setChildW(hp, ns, 'waypointHeadingMode', 'smoothTransition');
-      setChildW(hp, ns, 'waypointHeadingAngle', fmt(headingFor(pts, i), 1));
+      setChildW(hp, ns, 'waypointHeadingAngle', headingFor(pts, i).toFixed(1));
       setChildW(hp, ns, 'waypointHeadingAngleEnable', 1);
     }
 
@@ -247,19 +256,16 @@ function rewriteDoc(doc, mission, opts) {
 
     // 동작 재구성 (템플릿의 기존 동작은 모두 제거)
     for (const ag of [...pm.getElementsByTagNameNS(ns, 'actionGroup')]) ag.parentNode.removeChild(ag);
+    // 불러오기에 성공한 파일과 같은 순서: 짐벌 회전 → 대기 → 사진/녹화, 지점당 도착 그룹 1개
     let reach = '';
+    const pitch = pitchOf(p);
+    if (pitch !== null) reach += gimbalRotateXml(actionId++, pitch);
+    if (isHover(p)) reach += actionXml(actionId++, 'hover', `<wpml:hoverTime>${Math.max(1, Number(p.hoverSec) || 5)}</wpml:hoverTime>`);
     const main = mainActionXml(actionId, p);
     if (main) { reach += main; actionId++; }
-    const pitch = pitchOf(p);
-    if (i === 0 && pitch !== null) reach += gimbalRotateXml(actionId++, pitch); // 첫 지점에서 짐벌 맞춤
-    if (p.action === 'hover') reach += actionXml(actionId++, 'hover', `<wpml:hoverTime>${Math.max(1, Number(p.hoverSec) || 5)}</wpml:hoverTime>`);
-    let groups = '';
-    if (reach) groups += groupXml(1, i, i, 'reachPoint', reach);
-    const nextPitch = last ? null : pitchOf(pts[i + 1]);
-    if (nextPitch !== null) groups += groupXml(2, i, i + 1, 'reachPoint', gimbalEvenlyXml(actionId++, nextPitch)); // 다음 지점까지 짐벌 천천히 회전
-    if (groups) {
+    if (reach) {
       const before = childW(pm, ns, 'waypointGimbalHeadingParam');
-      for (const g of fragment(doc, ns, groups)) pm.insertBefore(g, before);
+      for (const g of fragment(doc, ns, groupXml(groupId++, i, i, 'reachPoint', reach))) pm.insertBefore(g, before);
     }
     folder.appendChild(pm);
   });
@@ -267,8 +273,8 @@ function rewriteDoc(doc, mission, opts) {
 }
 
 function serialize(doc) {
-  const xml = new XMLSerializer().serializeToString(doc);
-  return xml.startsWith('<?xml') ? xml : '<?xml version="1.0" encoding="UTF-8"?>\n' + xml;
+  const xml = new XMLSerializer().serializeToString(doc).replace(/^<\?xml[^>]*\?>\s*/, '');
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' + xml;
 }
 
 // ---------- 템플릿 없이 생성 (실제 DJI Fly 파일 구조를 흉내냄) ----------

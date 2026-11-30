@@ -60,9 +60,11 @@ DJI RC Pro 2는 안드로이드 11 기기라서 조종기 브라우저로 이 �
 - 네임스페이스는 `http://www.uav.com/wpmz/1.0.2`, `droneEnumValue`는 `68`
 - 미션 폴더 구조: `waypoint/<UUID>/<UUID>.kmz`, `waypoint/<UUID>/image/` (지점 사진 미리보기 + `ShotSnap.json`)
 - KMZ 안에는 `wpmz/template.kml`(미션 설정만)과 `wpmz/waylines.wpml`(웨이포인트 전체)이 있음
-- 도착 동작: `actionGroup`(id 1, `reachPoint`, `parallel`) 하나에 `takePhoto`, `gimbalRotate`, `hover`가 함께 들어감. 지점당 여러 동작이 가능함
-- 구간 짐벌: `gimbalEvenlyRotate`(id 2, i → i+1)로 다음 지점의 각도까지 천천히 회전
-- 기수 방향: `waypointHeadingMode=smoothTransition` + 지점별 각도. 이 앱은 기본으로 **다음 지점 방향**을 계산해서 넣음
+- 도착 동작: 지점마다 `actionGroup`(`reachPoint`, `parallel`) 하나에 `gimbalRotate` → `hover` → `takePhoto` 순서로 들어감. 지점당 여러 동작이 가능함
+- **`actionGroupId`와 `actionId`는 파일 전체에서 겹치면 안 됨** (1부터 증가)
+  - 그룹 ID를 지점마다 1, 2로 재사용했더니 DJI Fly에서 웨이포인트 목록이 표시되지 않았음 (2026-11-30 실기 확인)
+- 기수 방향: `waypointHeadingMode=smoothTransition` + 지점별 각도(소수 1자리). 이 앱은 그 지점에 **도착할 때의 진행 방향**(이전→현재, 첫 지점은 첫 구간 방향)을 넣음
+- 좌표는 소수 9자리, `distance`·`duration`은 정수, KMZ(zip)는 무압축(stored)으로 저장 — 불러오기에 성공한 파일과 같은 형식
 - 경로: `toPointAndStopWithContinuityCurvature`(지점마다 정지)
 
 템플릿 없이 만드는 기능도 이 구조를 따라 만들지만, 실험적 기능으로 남겨 두었습니다.

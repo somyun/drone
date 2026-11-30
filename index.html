@@ -64,6 +64,7 @@
         <div class="chips seg" id="actionChips">
           <button data-a="none" class="on">없음</button>
           <button data-a="photo">사진</button>
+          <button data-a="hoverPhoto">대기+사진</button>
           <button data-a="startRecord">녹화시작</button>
           <button data-a="stopRecord">녹화종료</button>
           <button data-a="hover">대기</button>
@@ -229,7 +230,7 @@
         <label>짐벌 각도 (°)<input id="eGimbal" type="number" inputmode="numeric" min="-90" max="0" placeholder="기본값"></label>
         <label>동작
           <select id="eAction">
-            <option value="none">없음</option><option value="photo">사진 촬영</option>
+            <option value="none">없음</option><option value="photo">사진 촬영</option><option value="hoverPhoto">대기 후 사진</option>
             <option value="startRecord">녹화 시작</option><option value="stopRecord">녹화 종료</option>
             <option value="hover">대기(호버링)</option>
           </select>
