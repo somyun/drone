@@ -1,7 +1,42 @@
 # 현장 웨이포인트 (Mavic 4 Pro / DJI Fly용)
 
-스마트폰을 들고 현장 지점에 가서 **📍 등록** 버튼을 누르면 웨이포인트가 쌓이고,
-DJI Fly에 넣을 수 있는 **KMZ(WPML)** 파일을 만들어 주는 웹앱입니다. 서버나 빌드 과정이 필요 없는 정적 파일입니다.
+현장 지점에 가서 **📍 등록** 버튼을 누르면 웨이포인트가 쌓이고, DJI Fly에 넣을 수 있는 **KMZ(WPML)**를 만들어 줍니다.
+
+두 가지 형태로 씁니다.
+- **조종기 앱 "현장 웨이포인트" (권장)**: DJI RC Pro 2에 설치합니다. 등록부터 **DJI Fly 미션에 바로 넣기**까지 조종기 하나로 끝납니다.
+- **웹앱**: https://somyun.github.io/drone/ 입니다. 폰이나 PC에서 계획·확인할 때, 또는 PC로 파일을 옮기는 방식에 씁니다.
+
+## 조종기 앱 (android/)
+
+웹앱 화면을 앱 안(assets)에 그대로 내장하고, 웹이 할 수 없는 일만 네이티브(Java)로 처리합니다.
+
+| 기능 | 방법 |
+|---|---|
+| GPS | 조종기 GNSS(`LocationManager`)에서 직접 받아 화면에 전달 |
+| DJI Fly 미션 목록·템플릿 읽기 | 시스템 폴더 선택(SAF)으로 `Android/data/dji.go.v5/files/waypoint` 접근을 한 번 허용 |
+| **DJI Fly에 넣기** | 기존 미션 파일을 지우지 않고 `"wt"`로 **내용만 바꿔 씀**. 소유자(DJI Fly)·권한(`rw-rw----`)이 유지되어 DJI Fly가 읽음 |
+| 파일 저장 / 선택 | Download 폴더(MediaStore), 시스템 파일 선택 화면 |
+
+- **권한**: 위치, 인터넷(지도 타일), DJI Fly 미션 폴더 접근(처음 한 번). 저장소 전체 접근은 쓰지 않습니다.
+- **설치**: 조종기 Firefox로 [`app/dronewp.apk`](app/dronewp.apk)를 받아 설치합니다(Firefox에 "출처를 알 수 없는 앱" 허용). 같은 서명 키로 만든 새 버전은 덮어 설치되고, 데이터는 유지됩니다.
+- **빌드**: `bash android/build.sh` (Git Bash). Android Studio의 JBR과 Android SDK(platform 35, build-tools)를 쓰며, Gradle은 필요 없습니다.
+  - 서명 키는 저장소 밖 `%USERPROFILE%\.android\dronewp-release.jks`(+ `.pass`)에 있습니다. **잃어버리면 업데이트 설치가 안 되니** 백업해 두세요.
+- 조종기 WebView는 Chrome 95라서 `deflate-raw` 압축 해제를 지원하지 않습니다. 그래서 앱이 미션 KMZ를 무압축 zip으로 바꿔서 화면에 넘깁니다.
+- 지도 라이브러리(Leaflet 1.9.4)는 `vendor/`에 내장되어 있어, 인터넷이 없어도 현재 위치·등록 지점·경로는 표시됩니다(위성 사진은 인터넷 필요).
+
+### 실기 확인 (2026-12-04, RC Pro 2 / Android 11)
+
+| 쓰는 방법 | 결과 파일 | DJI Fly에서 |
+|---|---|---|
+| 조종기 파일 관리자(Total Commander)로 새 파일 붙여넣기 | `u0_a99 rwx------` | ❌ 목록이 빔 |
+| adb 제자리 덮어쓰기 (`cat > 기존파일`) | inode·`u0_a107 rw-rw----` 유지 | ✅ |
+| **앱의 "DJI Fly에 넣기" (SAF `wt`)** | inode·`u0_a107 rw-rw----` 유지 | ✅ |
+| PC 탐색기(MTP) 복사 | `u0_a68 rw-rw-r--` | ✅ |
+
+## 화면
+
+페이지 전체는 스크롤되지 않습니다. 웨이포인트 목록, 가이드 단계, 미션 목록만 자기 영역 안에서 스크롤됩니다.
+가로가 넓은 화면(조종기 가로, 태블릿, PC)에서는 왼쪽 세로 메뉴와 2단 배치로 바뀝니다.
 
 ## 구성
 
@@ -12,6 +47,10 @@ DJI Fly에 넣을 수 있는 **KMZ(WPML)** 파일을 만들어 주는 웹앱입�
 | `js/wpml.js` | DJI WPML KMZ 생성 (템플릿 KMZ의 웨이포인트만 교체) |
 | `js/zip.js` | KMZ(zip) 읽기/쓰기 (외부 라이브러리 없음) |
 | `sw.js`, `manifest.webmanifest` | 홈 화면 설치(PWA), 오프라인 사용 |
+| `vendor/leaflet/` | 지도 라이브러리 (Leaflet 1.9.4, 내장) |
+| `android/` | 조종기 앱 소스(Java 1개 + 매니페스트)와 빌드 스크립트 |
+| `app/dronewp.apk` | 빌드된 조종기 앱 |
+| `tools/upload-kmz.*` | (PC 방식) USB/adb로 KMZ를 올바른 권한으로 넣는 스크립트 |
 
 ## 배포 (HTTPS 필수)
 

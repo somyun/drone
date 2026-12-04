@@ -8,6 +8,13 @@ const LS = {
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
+// ================= 조종기 앱(네이티브) 연동 =================
+// 앱 안에서 실행되면 window.NativeApp 이 주입된다. 앱이 보내는 이벤트(fix, gpsError, grant, write)는 __nativeEvent 로 들어온다.
+const NATIVE = !!(window.NativeApp && typeof window.NativeApp.isNative === 'function' && window.NativeApp.isNative());
+const nativeHandlers = {};
+window.__nativeEvent = (type, data) => { try { nativeHandlers[type]?.(data); } catch (e) { console.error(e); } };
+if (NATIVE) document.body.classList.add('native');
+
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function defaultSettings() {
@@ -30,7 +37,7 @@ const state = {
   fix: null, prevFix: null, geoError: null, watching: false,
   measuring: null, // {start, samples, timer}
   map: null, mapLayers: null,
-  guide: LS.get('wp.guide', { ctrl: 'solo', done: {} }),
+  guide: LS.get('wp.guide', { ctrl: 'app', done: {} }),
   editIndex: -1,
 };
 if (!state.missions.length) state.missions.push(newMission());
@@ -94,6 +101,14 @@ function demoMove() { // 등록 후 다음 지점으로 약 60~90m 이동
 
 function startGps() {
   if (DEMO) { startDemoGps(); toast('🧪 데모 모드: 가짜 GPS로 연습 중입니다', null, null, 5000); return; }
+  if (NATIVE) {
+    // 조종기 GNSS에서 직접 받은 위치
+    nativeHandlers.fix = (f) => onPos({ coords: { latitude: f.lat, longitude: f.lng, accuracy: f.acc, altitude: f.alt, altitudeAccuracy: f.altAcc, speed: f.speed, heading: f.heading }, timestamp: f.time });
+    nativeHandlers.gpsError = (e) => { state.geoError = e.code === 'denied' ? 'denied' : e.code === 'off' ? 'off' : 'unavailable'; renderGps(); };
+    window.NativeApp.startGps();
+    state.watching = true;
+    return;
+  }
   if (!('geolocation' in navigator)) { state.geoError = 'unsupported'; renderGps(); return; }
   if (!window.isSecureContext) { state.geoError = 'insecure'; renderGps(); return; }
   navigator.geolocation.watchPosition(onPos, onGeoErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
@@ -140,7 +155,10 @@ function renderGps() {
     const msg = {
       unsupported: '이 브라우저는 위치 기능을 지원하지 않습니다.',
       insecure: '⚠️ GPS는 https:// 주소에서만 동작합니다. 앱을 HTTPS로 배포한 주소로 접속하세요.',
-      denied: '⛔ 위치 권한이 거부되었습니다. 브라우저 주소창의 자물쇠(또는 설정 › 사이트 권한 › 위치)에서 “허용”으로 바꾼 뒤 새로고침하세요.',
+      denied: NATIVE
+        ? '⛔ 위치 권한이 거부되었습니다. 설정 › 앱 › 현장 웨이포인트 › 권한 › 위치를 “허용”으로 바꾼 뒤 앱을 다시 여세요.'
+        : '⛔ 위치 권한이 거부되었습니다. 브라우저 주소창의 자물쇠(또는 설정 › 사이트 권한 › 위치)에서 “허용”으로 바꾼 뒤 새로고침하세요.',
+      off: '📴 조종기의 위치(GPS) 기능이 꺼져 있습니다. 화면 위에서 내려 위치를 켜거나 설정 › 위치를 켜 주세요.',
       timeout: 'GPS 응답이 없습니다. 휴대폰의 위치(GPS) 기능이 켜져 있는지 확인하세요.',
       unavailable: '위치를 가져올 수 없습니다. 휴대폰 위치 설정을 “높은 정확도”로 켜 주세요.',
     }[state.geoError];
@@ -186,7 +204,7 @@ function renderGps() {
 
 function renderTerrainHint() {
   const m = M(), f = state.fix, el = $('#terrainHint');
-  if (!m.takeoff) { el.classList.remove('hidden'); el.innerHTML = '💡 높이는 <b>이륙 지점 기준</b>입니다. 이륙할 곳에서 <b>🛫 이륙 지점 기록</b>을 눌러 두면 현재 위치의 지면 고도차를 참고로 보여드립니다.'; return; }
+  if (!m.takeoff) { el.classList.remove('hidden'); el.innerHTML = '💡 높이 기준 = <b>이륙 지점</b>. 이륙할 곳에서 <b>🛫 이륙</b>을 누르면 지면 고도차를 보여줍니다.'; return; }
   if (!f) { el.classList.add('hidden'); return; }
   const d = distanceM(m.takeoff, f);
   let txt = `🛫 이륙 지점에서 ${fmtDist(d)}`;
@@ -381,12 +399,17 @@ function updateMeMarker() {
 }
 
 // ---- 등록 탭 미니 지도 (좌측 하단 팝업) ----
-const MM_SIZES = [110, 160, 220, 290]; // 한 변(px)
+const MM_SIZES = [100, 140, 200, 270]; // 한 변(px)
 const mm = { pref: LS.get('wp.minimap', { open: true, size: 1 }), map: null, layer: null, me: null, acc: null, follow: true, userMovedAt: 0 };
 function mmSave() { LS.set('wp.minimap', mm.pref); }
+const LANDSCAPE_MQ = window.matchMedia('(orientation: landscape) and (min-aspect-ratio: 13/10)');
 function mmSidePx() {
   const want = MM_SIZES[mm.pref.size] ?? MM_SIZES[1];
-  return Math.round(Math.min(want, window.innerHeight * 0.55, window.innerWidth * 0.6));
+  let side = Math.min(want, window.innerHeight * 0.55, window.innerWidth * 0.6);
+  // 세로 화면 기본 크기: 등록 버튼 영역 높이에 맞춰 위쪽 내용을 가리지 않게 (+로 키우면 팝업처럼 겹침)
+  const wrapH = $('.register-wrap')?.offsetHeight || 0;
+  if (!LANDSCAPE_MQ.matches && mm.pref.size <= 1 && wrapH > 60) side = Math.min(side, wrapH);
+  return Math.round(side);
 }
 function renderMinimap() {
   const onReg = $('#tab-register').classList.contains('active');
@@ -395,8 +418,9 @@ function renderMinimap() {
   panel.classList.toggle('hidden', !show);
   fab.classList.toggle('hidden', !(onReg && !mm.pref.open));
   const side = mmSidePx();
-  // 미니 지도에 가려지는 부분까지 스크롤할 수 있도록 여백 확보
-  document.documentElement.style.setProperty('--mm-pad', show ? side + 16 + 'px' : onReg ? '60px' : '0px');
+  // 세로 화면: 등록 버튼 왼쪽에 미니 지도 자리 확보 (너무 크게 키우면 팝업처럼 위로 겹침)
+  const slot = show ? Math.min(side + 10, Math.round(window.innerWidth * 0.45)) : onReg ? 58 : 0;
+  document.documentElement.style.setProperty('--mm-w', slot + 'px');
   if (!show) return;
   panel.style.width = panel.style.height = side + 'px';
   $('#mmSmaller').disabled = mm.pref.size <= 0;
@@ -470,6 +494,8 @@ $('#mmFab').onclick = () => { mm.pref.open = true; mmSave(); renderMinimap(); };
 
 // 화면 회전·크기 변경 대응 (가로모드 전환 포함)
 function onLayoutChange() {
+  // 실제 보이는 높이(모바일 브라우저 주소창 제외)에 화면을 맞춤 → 페이지 스크롤 없음
+  document.documentElement.style.setProperty('--app-h', window.innerHeight + 'px');
   document.documentElement.style.setProperty('--topbar-h', $('.topbar').offsetHeight + 'px');
   renderMinimap();
   if (state.map) setTimeout(() => state.map.invalidateSize(), 60);
@@ -566,8 +592,12 @@ Object.entries(settingInputs).forEach(([id, key]) => {
 });
 
 function renderExport() {
+  if (NATIVE) refreshNative();
   const m = M(), s = m.settings;
   Object.entries(settingInputs).forEach(([id, key]) => { $('#' + id).value = s[key]; });
+  // 미션 설정 요약 (설정 자체는 '⚙ 바꾸기' 팝업에서)
+  const optText = (id) => { const o = $('#' + id).selectedOptions[0]; return o ? o.textContent.replace(/\s*\(.*\)$/, '') : '-'; };
+  $('#setSummary').textContent = `${s.speed}m/s · 완료 ${optText('setFinish')} · 끊김 ${optText('setRcLost')} · ${optText('setPath')} · 기본 ${s.defaultHeight}m/${s.defaultGimbal}°`;
   const tpl = state.template;
   $('#tplBadge').textContent = tpl ? '준비됨' : '없음';
   $('#tplBadge').className = 'badge' + (tpl ? ' ok' : '');
@@ -583,7 +613,10 @@ function renderExport() {
   const checks = [];
   const pts = m.points;
   checks.push(pts.length >= 2 ? ['ok', `웨이포인트 ${pts.length}개`] : ['bad', `웨이포인트가 ${pts.length}개입니다. 최소 2개 필요합니다.`]);
-  checks.push(tpl ? ['ok', '템플릿 사용 (DJI Fly 형식 유지, 파일 이름 자동 일치)'] : ['warn', '템플릿 없음 → 실험적 생성. 가능하면 템플릿을 넣으세요.']);
+  if (NATIVE) {
+    const sel = $('#nMission')?.value;
+    checks.push(sel ? ['ok', `덮어쓸 미션: ${sel.slice(0, 8)}… (이 미션을 템플릿으로 사용)`] : ['warn', 'DJI Fly에서 더미 미션을 만들고 ②에서 고르세요.']);
+  } else checks.push(tpl ? ['ok', '템플릿 사용 (DJI Fly 형식 유지, 파일 이름 자동 일치)'] : ['warn', '템플릿 없음 → 실험적 생성. 가능하면 템플릿을 넣으세요.']);
   if (tpl && tpl.info.droneEnum && tpl.info.droneEnum !== DEFAULT_DRONE_ENUM) checks.push(['warn', `템플릿 기체 코드가 ${tpl.info.droneEnum}입니다 (Mavic 4 Pro 확인값 ${DEFAULT_DRONE_ENUM}). 다른 기체로 만든 미션이 아닌지 확인하세요.`]);
   if (tpl && tpl.info.heightMode && tpl.info.heightMode !== 'relativeToStartPoint') checks.push(['warn', `템플릿 높이 기준이 '${tpl.info.heightMode}'입니다. 이 앱의 높이는 이륙 지점 기준입니다.`]);
   const low = pts.filter((p) => p.height < 10).length;
@@ -627,7 +660,12 @@ async function loadSavedTemplate() {
   try { state.template = await parseTemplate(bufFromB64(t.b64), t.filename); } catch { localStorage.removeItem('wp.template'); }
 }
 
+async function blobToB64(blob) { return b64FromBuf(await blob.arrayBuffer()); }
 function download(blob, filename) {
+  if (NATIVE) { // 앱에서는 Download 폴더에 직접 저장
+    blobToB64(blob).then((b64) => toast(window.NativeApp.saveFile(filename, b64, blob.type || 'application/octet-stream'), null, null, 5000));
+    return;
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = filename;
@@ -635,6 +673,7 @@ function download(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
 async function shareFile(blob, filename, title) {
+  if (NATIVE) { download(blob, filename); return true; }
   const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file], title }); return true; } catch (e) { if (e.name === 'AbortError') return true; }
@@ -667,6 +706,77 @@ $('#buildBtn').onclick = async () => {
     btn.disabled = false; btn.textContent = '📦 KMZ 만들기';
   }
 };
+
+$('#openSettings').onclick = () => { renderExport(); $('#setSheet').classList.remove('hidden'); };
+
+// ---- 조종기 앱: DJI Fly 미션에 바로 넣기 ----
+function refreshNative() {
+  const granted = window.NativeApp.hasGrant();
+  $('#nGrant').innerHTML = granted ? '✅ DJI Fly 미션 폴더 접근 허용됨' : '⚠️ 처음 한 번, 아래 버튼으로 DJI Fly 미션 폴더(waypoint) 접근을 허용하세요.';
+  $('#nGrantBtn').classList.toggle('hidden', granted);
+  $('#nPick').classList.toggle('hidden', !granted);
+  $('#nRefresh').classList.toggle('hidden', !granted);
+  $('#nPutBtn').disabled = !granted;
+  if (!granted) return;
+  let list = [];
+  try { list = JSON.parse(window.NativeApp.listMissions()); } catch { list = []; }
+  const sel = $('#nMission');
+  const keep = sel.value || LS.get('wp.nativeMission', '');
+  const pad = (n) => String(n).padStart(2, '0');
+  const label = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  sel.innerHTML = list.length
+    ? list.map((x, i) => `<option value="${x.id}">${i === 0 ? '🆕 ' : ''}${x.id.slice(0, 8)}… · ${label(x.modified)}</option>`).join('')
+    : '<option value="">(DJI Fly 미션 없음 — DJI Fly에서 더미 미션을 먼저 만드세요)</option>';
+  if (list.some((x) => x.id === keep)) sel.value = keep;
+  $('#nPutBtn').disabled = !list.length;
+}
+if (NATIVE) {
+  $('#nGrantBtn').onclick = () => window.NativeApp.requestGrant();
+  $('#nRefresh').onclick = () => { refreshNative(); toast('미션 목록을 새로 읽었습니다'); };
+  $('#nOpenFly').onclick = () => window.NativeApp.openDjiFly();
+  $('#nMission').onchange = (e) => { LS.set('wp.nativeMission', e.target.value); renderExport(); };
+  nativeHandlers.grant = (r) => {
+    if (r.ok) { toast(`폴더 접근 허용 완료 · 미션 ${r.missions}개`); markGuide('app-grant'); }
+    else if (r.message) toast(r.message, null, null, 6000);
+    renderExport();
+  };
+  $('#nPutBtn').onclick = async () => {
+    const m = M(), id = $('#nMission').value;
+    if (m.points.length < 2) return toast('웨이포인트가 2개 이상 필요합니다.');
+    if (!id) return toast('덮어쓸 미션을 고르세요.');
+    const btn = $('#nPutBtn');
+    btn.disabled = true; btn.textContent = '만드는 중…';
+    try {
+      const tplB64 = window.NativeApp.readMission(id);
+      if (!tplB64) throw new Error('미션 파일을 읽지 못했습니다. 미션 목록을 새로고침하거나 폴더 접근을 다시 허용하세요.');
+      const tpl = await parseTemplate(bufFromB64(tplB64), id + '.kmz');
+      const mission = { ...m, settings: { ...m.settings, pathMode: m.settings.pathMode === 'keep' ? null : m.settings.pathMode } };
+      const res = await buildKmz(mission, tpl);
+      window.NativeApp.writeMission(id, await blobToB64(res.blob)); // 앱이 확인 창을 띄운 뒤 제자리 덮어쓰기
+    } catch (err) {
+      nativeHandlers.write({ ok: false, message: '넣기 실패: ' + err.message });
+    }
+  };
+  nativeHandlers.write = (r) => {
+    const btn = $('#nPutBtn');
+    btn.disabled = false; btn.textContent = '🚁 DJI Fly에 넣기';
+    const box = $('#nResult');
+    if (r.cancelled) { box.classList.add('hidden'); return; }
+    box.classList.remove('hidden');
+    if (r.ok) {
+      box.style.background = ''; box.style.color = '';
+      box.innerHTML = `✅ <b>DJI Fly 미션에 넣었습니다</b><br>미션 <code>${esc(r.id)}</code> · 웨이포인트 ${r.waypoints}개<br>
+        이제 DJI Fly를 <b>완전히 종료</b>(최근 앱에서 밀어서 닫기)한 뒤 다시 열고, 웨이포인트 › 미션 목록에서 확인하세요.
+        <div class="row-btns"><button class="primary" id="nFlyNow">🚁 DJI Fly 열기</button></div>`;
+      $('#nFlyNow').onclick = () => window.NativeApp.openDjiFly();
+      markGuide('app-put');
+      navigator.vibrate?.([80, 60, 80]);
+    } else {
+      box.style.background = '#fee2e2'; box.style.color = '#7f1d1d';
+      box.innerHTML = `❌ ${esc(r.message || '넣기 실패')}`;
+    }
+  };
+}
 
 $('#exportJsonBtn').onclick = async () => {
   const m = M();
@@ -736,7 +846,7 @@ function guideSteps(ctrl) {
   const tpl = {
     id: 'tpl', where: 'PC 또는 폰', title: '템플릿 넣기',
     body: `<ol><li>이 앱을 PC 브라우저(또는 폰)에서 열고 <b>내보내기</b> 탭 → <b>📂 템플릿 KMZ 선택</b> → 방금 복사한 파일</li>
-      <li><b>현장 미션이 폰에만 있다면</b>: 폰의 내보내기 탭 › <b>미션 파일(.json) 저장/공유</b> → 카톡 ‘나에게 보내기’ 등으로 PC에 전달 → PC에서 <b>미션 파일 불러오기</b></li>
+      <li><b>현장 미션이 폰에만 있다면</b>: 폰 화면 위쪽 <b>미션 메뉴(▾)</b> › <b>미션 파일(.json) 저장/공유</b> → 카톡 ‘나에게 보내기’ 등으로 PC에 전달 → PC에서 <b>미션 파일 불러오기</b></li>
       <li>또는 반대로 템플릿 파일을 폰으로 보내 폰에서 바로 만들어도 됩니다. 한 번 넣은 템플릿은 저장되어 다음부터 생략 가능.</li></ol>`,
     action: ['내보내기 탭으로', 'export'],
   };
@@ -762,7 +872,47 @@ function guideSteps(ctrl) {
       <div class="tip">✈️ 첫 비행은 낮은 속도로, 장애물 회피 켜고, 눈으로 기체를 보면서 진행하세요. 비행금지·제한구역과 고도 제한(150m)을 확인하세요.</div>`,
   };
   if (ctrl === 'solo') return soloSteps(dummy, fly);
+  if (ctrl === 'app') return appSteps(dummy, fly);
   return [field, dummy, findPath, tpl, build, replace, fly];
+}
+
+// 조종기 앱(권장): 등록부터 DJI Fly 넣기까지 조종기 하나로
+function appSteps(dummy, fly) {
+  const steps = [];
+  if (!NATIVE) {
+    steps.push({
+      id: 'app-install', where: '조종기 · 처음 한 번', title: '조종기에 "현장 웨이포인트" 앱 설치',
+      body: `<ol><li>조종기 <b>Firefox</b>로 이 사이트를 열고 아래 버튼으로 APK 받기</li></ol>
+        <a class="primary" style="display:block;text-align:center;text-decoration:none;margin:6px 0" href="app/dronewp.apk" download>⬇ 앱(APK) 받기</a>
+        <ol start="2"><li>다운로드 완료 → 열기 → “출처를 알 수 없는 앱 설치”를 Firefox에 <b>허용</b> → 설치</li>
+        <li>앱 목록에서 <b>현장 웨이포인트</b> 실행 → <b>위치 권한 허용</b></li></ol>
+        <div class="tip">💡 웹(Firefox)에 저장된 미션은 앱으로 자동으로 옮겨지지 않습니다. 웹 화면 위쪽 <b>미션 메뉴(▾) › 미션 파일(.json) 저장</b> → 앱의 같은 메뉴 › <b>미션 파일 불러오기</b>로 옮기세요.</div>`,
+    });
+  }
+  steps.push({
+    id: 'app-grant', where: '앱 · 처음 한 번', title: 'DJI Fly 미션 폴더 접근 허용',
+    body: `<ol><li>앱 <b>내보내기</b> 탭 › <b>📂 DJI Fly 미션 폴더 접근 허용</b></li>
+      <li>열린 화면 위쪽 이름이 <b>waypoint</b>인지 확인 → 아래 <b>‘WAYPOINT’에 액세스하도록 허용</b> → <b>허용</b></li></ol>
+      <div class="tip">이 앱이 받는 권한은 <b>DJI Fly 미션 폴더 접근</b>, <b>위치</b>(현장 등록), <b>인터넷</b>(지도) 세 가지뿐입니다.</div>`,
+    action: ['내보내기 탭으로', 'export'],
+  });
+  steps.push({
+    id: 'field', where: '조종기 · 현장', title: '현장에서 웨이포인트 등록',
+    body: `<ol><li>앱 <b>등록</b> 탭에서 지점마다 이동 → GPS가 <b style="color:var(--ok)">초록</b>이 될 때까지 대기 → 높이 확인 → <b>📍 이 위치 등록</b></li>
+      <li>차량이면 <b>정차 후</b> 등록. 최소 2개 이상.</li></ol>`,
+    action: ['등록 탭으로', 'register'],
+  });
+  steps.push({ ...dummy, where: '조종기 · DJI Fly' });
+  steps.push({
+    id: 'app-put', where: '앱 · 내보내기', title: 'DJI Fly에 넣기',
+    body: `<ol><li>내보내기 탭 › <b>덮어쓸 미션</b>에서 방금 만든 더미 미션(🆕 맨 위)을 고르기</li>
+      <li><b>🚁 DJI Fly에 넣기</b> → 확인 창에서 웨이포인트 개수를 보고 <b>넣기</b></li></ol>
+      <div class="tip">✅ 앱은 DJI Fly가 만든 미션 파일을 지우지 않고 <b>내용만 바꿔서</b> DJI Fly가 읽을 수 있는 권한을 그대로 유지합니다.<br>
+      ⛔ Total Commander 같은 파일 관리자로 Android/data에 직접 붙여넣지 마세요. 권한이 바뀌어 웨이포인트 목록이 비어 보입니다.</div>`,
+    action: ['내보내기 탭으로', 'export'],
+  });
+  steps.push({ ...fly, where: '조종기' });
+  return steps;
 }
 
 // RC Pro 2 단독: 조종기 브라우저 + Total Commander로 PC 없이 처리
@@ -922,7 +1072,7 @@ function renderAll() {
   const m = M();
   $('#missionName').textContent = m.name;
   $('#undoBtn').disabled = !m.points.length;
-  $('#takeoffBtn').textContent = m.takeoff ? '🛫 이륙 지점 다시 기록' : '🛫 이륙 지점 기록';
+  $('#takeoffBtn').textContent = m.takeoff ? '🛫 다시' : '🛫 이륙';
   const c = $('#countBadge'); c.textContent = m.points.length; c.classList.toggle('hidden', !m.points.length);
   renderGps();
   drawMini();
@@ -941,5 +1091,5 @@ function renderAll() {
   const tab = LS.get('wp.tab', 'register');
   switchTab(['register', 'list', 'export', 'guide'].includes(tab) ? tab : 'register');
   if (!LS.get('wp.tutorialDone', false)) setTimeout(() => showCoach(0), 600);
-  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (!NATIVE && 'serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

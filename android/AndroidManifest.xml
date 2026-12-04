@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  현장 웨이포인트 (조종기용 앱)
+  웹앱을 내장하고, GPS·DJI Fly 미션 폴더 쓰기(제자리 덮어쓰기)만 네이티브로 처리합니다.
+  권한: 위치(현장 등록), 인터넷(지도 타일). DJI Fly 미션 폴더는 처음 한 번 시스템 화면에서 허용(SAF).
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.somyun.dronewp">
+
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+
+    <!-- 'DJI Fly 열기' 버튼용 (Android 11 패키지 가시성) -->
+    <queries>
+        <package android:name="dji.go.v5" />
+    </queries>
+
+    <application
+        android:label="현장 웨이포인트"
+        android:icon="@drawable/ic_launcher"
+        android:allowBackup="false"
+        android:hardwareAccelerated="true"
+        android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
